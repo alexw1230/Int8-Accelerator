@@ -1,4 +1,3 @@
-# Vivado
 vivado/project/
 vivado/build/
 .Xil/
@@ -6,9 +5,7 @@ vivado/build/
 *.log
 *.str
 
-# run_tests.sh
 build/
 
-# Python, and what the tools write when they run in the main folder
 __pycache__/
 /*.mem
