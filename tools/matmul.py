@@ -2,7 +2,7 @@
 
 python matmul.py mm_tuned 16 16 16      C (16 x 16) = A (16 x 16) * B (16 x 16), rows, inner size, columns
 
-The programs are in the programs folder. Writes mm_tuned_16x16x16.mem, _exp.mem, _data.mem and _data_exp.mem for mm_core_tb.
+The programs are in the assembly folder. Writes mm_tuned_16x16x16.mem, _exp.mem, _data.mem and _data_exp.mem for mm_core_tb.
 The matrices are random but the same every time.
 
 What the programs find in the data memory, one number per line:
@@ -18,7 +18,7 @@ import asm
 import isa
 
 HEADER = 8
-PROGRAMS = Path(__file__).resolve().parent.parent / "programs"
+PROGRAMS = Path(__file__).resolve().parent.parent / "assembly"
 
 
 def multiply(a, b):
