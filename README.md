@@ -22,8 +22,8 @@ Cycle counts for int8 matrix multiplication, from simulation:
 
 | Matrix size | Without int8 instructions | With int8 instructions | Speedup |
 |---|---|---|---|
-| 16×16×16 | 1,536 | **423** | 3.6× |
-| 32×32×32 | 12,241 | **3,440** | 3.6× |
+| 16×16×16 | 1,536 | 423 | 3.6× |
+| 32×32×32 | 12,241 | 3,440 | 3.6× |
 
 At 100 MHz, the 32×32×32 multiply takes 34.4 µs, not counting the time to transfer the matrices. Both versions are hand-optimized assembly.
 
