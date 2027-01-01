@@ -88,14 +88,23 @@ check("mm_int8", host.run_matmul(Model(), "mm_int8", 16, 16, 16)[:2], ((423, 416
 # b) edge: sizes that need padding
 check("padded", host.run_matmul(Model(), "mm_tuned", 7, 13, 9)[1], [])
 
-# c) normal: two programs after each other on the same board
+# c) normal and edge: digits, 16 and then 4 more, the weights are only sent once for 32 of them
+check("digits", host.run_digits(Model(), 20)[1::2], ([], [7, 2, 1, 0, 4, 1, 4, 9, 5, 9, 0, 6, 9, 0, 1, 5, 9, 7, 3, 4]))
+port = Recorder("digits")
+counts, wrong, _, _ = host.run_digits(port, 32)
+check("32 digits", (counts, wrong), ((2 * 20866, 2 * 20805, 0, 2 * 771, 2 * 57), []))
+once, again, _ = "\n".join(port.sent).split("101 // wait until the program is done")
+first, second = ([int(line.split()[-4]) for line in part.splitlines() if "words at 4" in line and "write" in line] for part in (once, again))
+check("weights sent once", (sum(first), sum(second) <= 4 * 16 * 13), (4 * (32 + 672 + 208), True))
+
+# d) normal: two programs after each other on the same board
 board.load(words("LI $1, 0, 7\nST $1, 5($0)"), {}, 8)
 first = board.run()
 board.load(words("LD $1, 5($0)\nADDI $1, $1, 1\nST $1, 6($0)"), {5: 41}, 8)
 second = board.run()
 check("one after another", (first[1], second[1], board.data(5, 2), board.starts()), (3, 4, {5: 41, 6: 42}, 2))
 
-# d) edge: a program that never ends is stopped, and the board still works
+# e) edge: a program that never ends is stopped, and the board still works
 board.load(words("loop: J loop"), {}, 1)
 check("never ends", (error(board.run, 0.01), board.port.running), ("the program was stopped, it was not done after 0.01 s", False))
 board.load(words("NOP"), {}, 1)

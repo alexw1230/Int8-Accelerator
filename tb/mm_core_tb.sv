@@ -4,23 +4,23 @@ module mm_core_tb import core_params_pkg::*, isa_opcodes_pkg::*;;
 
     //programs to run, one after another, take names out to run fewer
     //each one needs NAME.mem and NAME_exp.mem and writes NAME_results.txt
-    localparam int NUM_PROGS = 19;
+    localparam int NUM_PROGS = 20;
     string PROGS [0:NUM_PROGS-1] = '{"main", "bringup", "allinstr", "endbuf", "fwd", "nofwd", "hazards",
         "memory", "random", "loops", "random_br",
         "mm_simple_16x16x16", "mm_tuned_16x16x16", "mm_simple_32x32x32", "mm_tuned_32x32x32",
-        "dots", "random_dot", "mm_int8_16x16x16", "mm_int8_32x32x32"};
+        "dots", "random_dot", "mm_int8_16x16x16", "mm_int8_32x32x32", "mlp_16"};
     //from the reference model, an extra stall or a wrong prediction still gives the right registers
     int EXP_CYCLES [0:NUM_PROGS-1] = '{69, 69, 69, 69, 70, 69, 74, 59, 1082, 311, 773,
-        4716, 1536, 35020, 12241, 52, 1121, 423, 3440};
+        4716, 1536, 35020, 12241, 52, 1121, 423, 3440, 20866};
     int EXP_STALLS [0:NUM_PROGS-1] = '{0, 0, 0, 0, 1, 0, 5, 5, 77, 16, 7,
-        0, 1, 0, 2, 5, 116, 0, 0};
+        0, 1, 0, 2, 5, 116, 0, 0, 0};
     int EXP_BRANCHES [0:NUM_PROGS-1] = '{0, 0, 0, 0, 0, 0, 0, 0, 0, 89, 266,
-        592, 35, 4384, 266, 1, 0, 18, 134};
+        592, 35, 4384, 266, 1, 0, 18, 134, 771};
     int EXP_MISPREDICTS [0:NUM_PROGS-1] = '{0, 0, 0, 0, 0, 0, 0, 0, 0, 45, 68,
-        84, 4, 292, 15, 1, 0, 3, 8};
+        84, 4, 292, 15, 1, 0, 3, 8, 57};
     //1 if it also has NAME_data.mem and NAME_data_exp.mem, otherwise the data memory has to stay all 0
     int HAS_DATA [0:NUM_PROGS-1] = '{0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
-        1, 1, 1, 1, 1, 1, 1, 1};
+        1, 1, 1, 1, 1, 1, 1, 1, 1};
     //a program with more cycles than this only gets its final values in the results file, the log of a long one is huge
     localparam int LOG_CYCLES = 2000;
 

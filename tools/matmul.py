@@ -113,6 +113,14 @@ def run(program, a, b):
     return words, before, regs, after, counts, unpack(after, c_start, len(a), len(b[0]))
 
 
+def save(name, words, before, regs, after):
+    """the 4 files mm_core_tb needs for a program"""
+    Path(name + ".mem").write_text("".join(asm.mem_line(slot, *entry) for slot, entry in enumerate(words)))
+    Path(name + "_exp.mem").write_text(isa.regs_text(regs))
+    Path(name + "_data.mem").write_text(isa.data_text(before))
+    Path(name + "_data_exp.mem").write_text(isa.data_text(after))
+
+
 def main():
     if len(sys.argv) != 5 or sys.argv[1] not in PACK:
         sys.exit(f"usage: python matmul.py {'|'.join(PACK)} rows inner columns")
@@ -123,10 +131,7 @@ def main():
         sys.exit("C is WRONG")
 
     name = f"{program}_{rows}x{inner}x{cols}"
-    Path(name + ".mem").write_text("".join(asm.mem_line(slot, *entry) for slot, entry in enumerate(words)))
-    Path(name + "_exp.mem").write_text(isa.regs_text(regs))
-    Path(name + "_data.mem").write_text(isa.data_text(before))
-    Path(name + "_data_exp.mem").write_text(isa.data_text(after))
+    save(name, words, before, regs, after)
     cycles, retired, stalls, branches, mispredicts = counts
     print(f"{name}: C is right, {cycles} cycles, {rows * inner * cols / cycles:.2f} multiply-adds per cycle")
     print(f"{retired} retired, {stalls} stalls, {branches} branches, {mispredicts} mispredicts")

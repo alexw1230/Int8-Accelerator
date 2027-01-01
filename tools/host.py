@@ -1,9 +1,10 @@
 """Runs programs on the processor through its serial port.
 
 python host.py mm_int8 16 16 16 --port COM5     matrix multiply on the board: rows, inner size, columns
+python host.py mlp 96 --port COM5               recognizes digits, 96 is all there are in digits.json. --show draws them
 python host.py loops.mem --port COM5            any program, starts with loops_data.mem if there is one
 
-Both check the results and the counters against isa.py, and the matrix also against the definition.
+All of them check the results and the counters against isa.py, and the matrix and the digits also against the definition.
 
 Without a board the same thing goes through the simulator:
 python host.py mm_int8 16 16 16 --record              writes mm_int8_16x16x16_send.mem and _answer_exp.mem for mm_system_tb
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import isa
 import matmul
+import mlp
 from ports import Recorder, Replay, SerialPort, message
 
 CLK_HZ = 100_000_000
@@ -25,6 +27,7 @@ BAUD = 1_000_000  # both have to match board_params_pkg
 # addresses, one is a 32 bit word, see host_bus_pkg
 IMEM, DMEM, CONTROL, SIZES = 0x0000, 0x4000, 0x8000, 0x8006
 MSG_WORDS = 512
+DIGITS = 16  # that is how many fit at once
 
 
 class BoardError(Exception):
@@ -70,7 +73,10 @@ class Board:
         """program and the first lines of the data memory, data is {line: value}"""
         self.write(CONTROL, [0])  # the memories only listen while nothing runs
         self.write(IMEM, program)
-        self.write(DMEM, [word for line in range(lines) for word in isa.lanes(data.get(line, 0), 32)])
+        self.load_data(data, 0, lines)
+
+    def load_data(self, data, first, lines):
+        self.write(DMEM + 4 * first, [word for n in range(lines) for word in isa.lanes(data.get(first + n, 0), 32)])
 
     def starts(self):
         return self.read(CONTROL, 1)[0] >> 16
@@ -118,6 +124,28 @@ def run_matmul(port, program, rows, inner, cols):
     return counts, wrong + check_counts(counts, expected), seconds
 
 
+def run_digits(port, count):
+    """16 at a time, the program and the weights are only sent once. The counters are added up, returns the guesses too"""
+    layers, (images, _) = mlp.load_network(), mlp.load_digits(count)
+    batches = [images[n:n + DIGITS] for n in range(0, count, DIGITS)]
+    expected = [mlp.run(layers, batch) for batch in batches]
+    begin = time.perf_counter()
+    board, there, counts, got = Board(port), {}, [], []
+    for batch, (words, before, _, _, _, _) in zip(batches, expected):
+        if not there:
+            board.load([word for word, _, _ in words], before, len(before))
+        else:
+            changed = [line for line in before if before[line] != there.get(line)]
+            board.load_data(before, changed[0], changed[-1] - changed[0] + 1)
+        there, sums = before, before[5]
+        counts.append(board.run())
+        got += mlp.unpack(board.data(sums, 4 * len(batch)), sums, len(batch), len(layers[-1][0][0]))
+    seconds = time.perf_counter() - begin
+    wrong = [] if got == mlp.scores(layers, images) else ["the scores are WRONG"]
+    total = lambda runs: tuple(map(sum, zip(*runs)))
+    return total(counts), wrong + check_counts(total(counts), total(run[4] for run in expected)), seconds, [mlp.guess(row) for row in got]
+
+
 def run_program(port, path):
     program, data_file = isa.read_program(path), path.with_name(path.stem + "_data.mem")
     data = isa.read_data(data_file) if data_file.exists() else {}
@@ -139,22 +167,28 @@ def check_counts(counts, expected):
 
 def main():
     parser = argparse.ArgumentParser(description="Runs programs on the processor through its serial port")
-    parser.add_argument("program", help=f"{', '.join(matmul.PACK)}, or a .mem file")
-    parser.add_argument("size", type=int, nargs="*", help="rows, inner size and columns")
+    parser.add_argument("program", help=f"{', '.join(matmul.PACK)}, mlp, or a .mem file")
+    parser.add_argument("size", type=int, nargs="*", help="rows, inner size and columns, or how many digits")
     how = parser.add_mutually_exclusive_group(required=True)
     how.add_argument("--port", help="serial port of the board, like COM5")
     how.add_argument("--record", action="store_true", help="write the files for mm_system_tb")
     how.add_argument("--check", metavar="ANSWER", help="the answer file from mm_system_tb")
     parser.add_argument("--baud", type=int, default=BAUD)
+    parser.add_argument("--show", action="store_true", help="draw the digits")
     args = parser.parse_args()
-    is_matmul = args.program in matmul.PACK
-    if len(args.size) != (3 if is_matmul else 0):
-        parser.error("a matrix program needs 3 sizes" if is_matmul else "only the matrix programs take sizes")
+    is_matmul, is_mlp = args.program in matmul.PACK, args.program == "mlp"
+    if len(args.size) != (3 if is_matmul else 1 if is_mlp else 0):
+        parser.error("a matrix program needs 3 sizes, mlp needs the number of digits, and other programs take no sizes")
 
-    name = f"{args.program}_{'x'.join(map(str, args.size))}" if is_matmul else Path(args.program).stem
+    name = "_".join([Path(args.program).stem, "x".join(map(str, args.size))]) if args.size else Path(args.program).stem
     try:
         port = SerialPort(args.port, args.baud) if args.port else Replay(args.check) if args.check else Recorder(name)
-        counts, wrong, seconds = run_matmul(port, args.program, *args.size) if is_matmul else run_program(port, Path(args.program))
+        if is_mlp:
+            counts, wrong, seconds, guesses = run_digits(port, *args.size)
+        elif is_matmul:
+            counts, wrong, seconds = run_matmul(port, args.program, *args.size)
+        else:
+            counts, wrong, seconds = run_program(port, Path(args.program))
     except BoardError as error:
         sys.exit(f"{name}: {error}")
     if args.record:
@@ -164,12 +198,16 @@ def main():
     if wrong:
         sys.exit("\n".join([f"{name}: WRONG", *wrong]))
 
+    if is_mlp:
+        mlp.report(*mlp.load_digits(*args.size), guesses, args.show)
     cycles, retired, stalls, branches, mispredicts = counts
     print(f"{name}: everything is right, {cycles} cycles = {1e6 * cycles / CLK_HZ:.2f} us at {CLK_HZ // 1_000_000} MHz")
     print(f"{retired} retired, {stalls} stalls, {branches} branches, {mispredicts} mispredicts")
     if is_matmul:
         macs = args.size[0] * args.size[1] * args.size[2]
         print(f"{macs / cycles:.2f} multiply-adds per cycle")
+    if is_mlp:
+        print(f"{cycles / args.size[0]:.0f} cycles for each digit")
     if args.port:
         print(f"{1000 * seconds:.0f} ms with sending and reading everything")
 

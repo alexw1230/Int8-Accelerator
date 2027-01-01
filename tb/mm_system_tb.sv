@@ -6,9 +6,9 @@ module mm_system_tb;
     //in both, 0xx is a byte and 100 is where the PC waits for its answer
     //101 in the first one waits until the program is done
     //writes everything that came back to NAME_answer.txt
-    //the matrix ones come from host.py --record, and host.py --check reads the answers
-    localparam int NUM_SESSIONS = 4;
-    string SESSIONS [0:NUM_SESSIONS-1] = '{"session_int8", "session_errors", "mm_int8_32x32x32", "mm_tuned_32x32x32"};
+    //the matrix ones and the digits come from host.py --record, and host.py --check reads the answers
+    localparam int NUM_SESSIONS = 5;
+    string SESSIONS [0:NUM_SESSIONS-1] = '{"session_int8", "session_errors", "mm_int8_32x32x32", "mm_tuned_32x32x32", "mlp_32"};
 
     localparam int CLKS = 25; // 4 Mbaud, 1 Mbaud takes 4 times as long to simulate
     localparam int GAP = 5000; // the real one is 10 ms
