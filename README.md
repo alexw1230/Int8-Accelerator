@@ -18,13 +18,46 @@ This project started in my Computer Architecture class and has grown since then.
 
 ## How It Works
 
-Each 128-bit register holds 16 int8 values, or four 32-bit sums. One instruction multiplies 16 pairs of int8 values and adds the products to four running sums:
+### The Problem
+
+Every value in a matrix multiply is a long sum of products. With the original instructions, each instruction can only do 4 multiply-adds, because int8 values have to be widened to 16 bits first. That also doubles the memory they take up.
+
+### The Int8 Instructions
+
+A 128-bit register can hold 16 int8 values, or four 32-bit sums. The two custom instructions multiply 16 pairs of int8 values and add the products to four running sums, 4 products each:
+
+| Instruction | What gets multiplied | Used for |
+|---|---|---|
+| `DP4S rd, rs1, rs2, rs3` | Each group of 4 values in `rs2` with the matching group in `rs3` | Dot products |
+| `DP4SB rd, rs1, rs2, rs3, n` | Each group of 4 values in `rs2` with the same group `n` of `rs3` | Matrix multiplies |
+
+`rs1` holds the running sums and `rd` gets the new ones. They are usually the same register. Each sum is 32 bits and saturates instead of overflowing.
+
+Here is `DP4SB $8, $8, $20, $12, 1`, where group 1 of `$12` is `10 20 30 40`:
+
+| Group | `$20` | Products with `10 20 30 40` | `$8` before | `$8` after |
+|---|---|---|---|---|
+| 0 | `1 2 3 4` | 10 + 40 + 90 + 160 = 300 | 100 | 400 |
+| 1 | `5 6 7 8` | 50 + 120 + 210 + 320 = 700 | 200 | 900 |
+| 2 | `-1 -2 -3 -4` | -10 - 40 - 90 - 160 = -300 | 300 | 0 |
+| 3 | `0 0 0 10` | 0 + 0 + 0 + 400 = 400 | 400 | 800 |
+
+### Matrix Multiply
+
+To calculate C = A × B, one register holds 16 values from a row of A, and 16 registers hold a 16×16 block of B. Each group in a B register belongs to a different column, so one `DP4SB` works on four values of C at once:
 
 ```
-DP4SB $8, $8, $20, $12, 1    # $8 += $20 * (group 1 of $12), four sums at once
+DP4SB $8, $8, $20, $12, 1     # columns 0 to 3
+DP4SB $9, $9, $21, $12, 1     # columns 4 to 7
+DP4SB $10, $10, $22, $12, 1   # columns 8 to 11
+DP4SB $11, $11, $23, $12, 1   # columns 12 to 15
 ```
 
-A matrix multiply is mostly this instruction repeated. The running sum is forwarded straight from one multiply to the next, so the main loop never stalls.
+16 of these do 256 multiply-adds. The original instructions would need 64. The block of B stays in registers while every row of A goes past it, so it only has to be loaded once.
+
+### In the Pipeline
+
+The 16 multiplies happen in Execute, and the products are added to the running sums in Memory. The next instruction only needs the sums when it gets to Memory, and by then they can be forwarded from Write Back. That's why a chain of these instructions never stalls, even when each one depends on the one before.
 
 ## Instruction Set
 
@@ -62,36 +95,87 @@ The assembler also accepts `J`, `BGT`, and `BLE`, which turn into one of the bra
 
 ## Results
 
-Cycle counts for int8 matrix multiplication, from simulation:
+All cycle counts are from simulation, and times are at 100 MHz. They don't include sending data to and from the PC.
 
-| Matrix size | Without int8 instructions | With int8 instructions | Speedup |
+| | Result |
+|---|---|
+| **Int8 matrix multiply** | 3.6× faster than hand-optimized code without the int8 instructions |
+| **Digit recognition** | 98.1% accuracy, 13 µs per digit |
+| **Clock** | Meets timing at 100 MHz on a Zynq-7020 |
+| **Size** | 12% of the LUTs and 13% of the DSPs |
+
+### Matrix Multiplication
+
+Cycles to multiply two int8 matrices, with three different programs:
+
+| Matrix size | Simple loops | Hand-optimized | With int8 instructions | Speedup over hand-optimized |
+|---|---|---|---|---|
+| 16×16×16 | 4,716 | 1,536 | **423** (4.2 µs) | **3.6×** |
+| 32×32×32 | 35,020 | 12,241 | **3,440** (34.4 µs) | **3.6×** |
+
+Multiply-adds per cycle:
+
+| Matrix size | Simple loops | Hand-optimized | With int8 instructions |
 |---|---|---|---|
-| 16×16×16 | 1,536 | 423 | 3.6× |
-| 32×32×32 | 12,241 | 3,440 | 3.6× |
+| 16×16×16 | 0.9 | 2.7 | **9.7** |
+| 32×32×32 | 0.9 | 2.7 | **9.5** |
 
-At 100 MHz, the 32×32×32 multiply takes 34.4 µs, not counting the time to transfer the matrices. Both versions are hand-optimized assembly.
+The most the hardware can do is 16 per cycle. The rest of the time goes to loads, stores, and loops.
 
-### Digit recognition
+### Digit Recognition
 
 A small neural net (14×14 pixels, 48 hidden units, 10 outputs) runs entirely on the processor and has a 98.1% accuracy on 10,000 MNIST test digits. Converting it from floats to int8 costs less than 0.1% accuracy.
 
 | Digits at once | Without int8 instructions | With int8 instructions | Speedup | Time per digit |
 |---|---|---|---|---|
-| 1 | 5,840 | 2,203 | 2.7× | 22.0 µs |
-| 16 | 66,168 | 20,866 | 3.2× | 13.0 µs |
+| 1 | 5,840 | **2,203** | 2.7× | 22.0 µs |
+| 8 | 34,040 | **10,938** | 3.1× | 13.7 µs |
+| 16 | 66,168 | **20,866** | 3.2× | 13.0 µs |
+
+More digits at once are faster because the weights only have to be loaded into registers once for all of them.
 
 Without the int8 instructions the weights take up twice the space and don't fit in the data memory, so that version was simulated with a larger one. Its cycle counts only include the two matrix multiplies.
 
-### Resource usage
+### Pipeline Efficiency
 
-On the Zynq-7020: 6,607 LUTs, 1,625 flip-flops, 28 DSPs, and 5.5 block RAMs.
+From the performance counters, for the programs with int8 instructions:
+
+| Program | Cycles | Instructions | Instructions per cycle | Stalls | Branches predicted correctly |
+|---|---|---|---|---|---|
+| 16×16×16 multiply | 423 | 416 | 0.983 | 0 | 15 of 18 |
+| 32×32×32 multiply | 3,440 | 3,428 | 0.997 | 0 | 126 of 134 |
+| 16 digits | 20,866 | 20,805 | 0.997 | 0 | 714 of 771 |
+
+### FPGA Implementation
+
+The full design, including the PC connection, after place and route in Vivado for a Zynq-7020:
+
+| Resource | Used | Available | Share |
+|---|---|---|---|
+| LUTs | 6,607 | 53,200 | 12% |
+| Flip-flops | 1,625 | 106,400 | 2% |
+| DSPs | 28 | 220 | 13% |
+| Block RAMs | 5.5 | 140 | 4% |
+
+16 of the DSPs are for the int8 instructions, and the other 12 are shared by the original multiply instructions.
+
+Timing is met at 100 MHz with 0.24 ns to spare. Before the PC connection was added, the processor by itself reached about 112 MHz. These are the longest paths in each stage from that build:
+
+| Fetch | Decode | Execute | Memory |
+|---|---|---|---|
+| 8.5 ns | 8.6 ns | 8.9 ns | 8.9 ns |
+
+The stages are almost equally long, so no single one holds back the clock.
 
 ## Design Decisions
 
-- **Multiply split over two stages.** Doing the multiply and the add in one stage limited the original design to about 60 MHz. Multiplying in Execute and adding in Memory gets it to 100 MHz without making the pipeline longer.
-- **Shared multipliers.** The original multiply instructions share 12 DSPs instead of using 40.
-- **Branch prediction.** The predictor saves 3% of the cycles in the int8 matrix multiply and 8% in simpler loops, with almost no effect on the clock speed.
-- **No extra hardware for the neural network.** The sums have to be scaled back to int8 between layers. After ReLU nothing is negative, so a rotate and a mask do the job of a division.
+The biggest change from the class version was splitting up the multiply. The multiply and the add used to happen in the same stage, which limited the clock to about 60 MHz. I moved the add into the Memory stage, and that was enough to reach 100 MHz without adding a sixth stage. The downside is that multiply results are ready one cycle later, so sometimes the next instruction has to wait for them.
+
+I also made the original multiply instructions share their multipliers, which brought them down from 40 DSPs to 12. Even with 16 more for the int8 instructions, the whole processor uses fewer than the original did.
+
+I only wanted to add branch prediction if it saved more time than it cost in clock speed. It saves 3% of the cycles in the int8 matrix multiply and 8% in simpler loops, and the clock barely changed, so I kept it.
+
+The neural network didn't need any new hardware. The sums have to be scaled back down to int8 between layers, and I expected to need a new instruction for that. But ReLU already gets rid of the negative numbers, so dividing by a power of 2 is just a rotate and a mask, which the processor could already do.
 
 ## Getting Started
 
